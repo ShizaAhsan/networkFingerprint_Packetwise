@@ -1,0 +1,334 @@
+<!-- <!DOCTYPE html>
+<html>
+<head>
+    <title>Wireshark Style Sniffer</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+
+<h1>⚡ Live Network Sniffer</h1>
+
+<button onclick="startSniff()">START</button>
+<button onclick="stopSniff()">STOP</button>
+
+<h2>Stats</h2>
+<div id="stats"></div>
+
+<h2>Live Packets</h2>
+<table>
+    <thead>
+        <tr>
+            <th>Source</th>
+            <th>Destination</th>
+            <th>Protocol</th>
+            <th>Size</th>
+        </tr>
+    </thead>
+    <tbody id="table"></tbody>
+</table>
+
+<canvas id="chart"></canvas>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="/static/app.js"></script>
+
+</body>
+</html> -->
+
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NetScope — Packet Analyzer</title>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Syne:wght@400;600;700&display=swap" rel="stylesheet" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg: #0b0e14; --surface: #131720; --surface2: #1a1f2e;
+      --border: #1e2535; --accent: #00e5ff; --accent2: #7c3aed;
+      --green: #22c55e; --red: #ef4444; --amber: #f59e0b;
+      --text: #e2e8f0; --muted: #64748b;
+    }
+    html, body { height: 100%; background: var(--bg); color: var(--text); font-family: 'Syne', sans-serif; overflow: hidden; }
+    .shell { display: grid; grid-template-rows: 56px 1fr; height: 100vh; }
+    .topbar {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0 24px; border-bottom: 1px solid var(--border); background: var(--surface);
+    }
+    .logo { display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 700; letter-spacing: .5px; }
+    .logo-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px var(--accent); animation: pulse 2s infinite; }
+    @keyframes pulse { 0%,100%{ opacity:1 } 50%{ opacity:.3 } }
+    .topbar-right { display: flex; align-items: center; gap: 16px; }
+    .status-badge {
+      display: flex; align-items: center; gap: 6px;
+      font-size: 12px; font-family: 'JetBrains Mono', monospace;
+      padding: 5px 12px; border-radius: 20px; border: 1px solid var(--border);
+    }
+    .status-badge.active { border-color: #22c55e44; color: var(--green); }
+    .status-badge.idle { border-color: #64748b44; color: var(--muted); }
+    .status-ind { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+    .status-badge.active .status-ind { animation: pulse 1s infinite; }
+    .btn { padding: 7px 18px; border-radius: 6px; border: none; font-family: 'Syne', sans-serif; font-size: 13px; font-weight: 600; cursor: pointer; transition: all .2s; }
+    .btn-start { background: var(--accent); color: #000; }
+    .btn-start:hover { background: #00ccee; }
+    .btn-stop { background: transparent; color: var(--red); border: 1px solid #ef444433; }
+    .btn-stop:hover { background: #ef444411; }
+    .btn:disabled { opacity: .4; cursor: not-allowed; }
+    .main { display: grid; grid-template-columns: 1fr 340px; overflow: hidden; }
+    .left { display: flex; flex-direction: column; padding: 20px; gap: 16px; overflow: hidden; }
+    .right { border-left: 1px solid var(--border); display: flex; flex-direction: column; padding: 20px; gap: 16px; overflow: hidden; }
+    .metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+    .metric { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+    .metric-label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .8px; margin-bottom: 6px; }
+    .metric-val { font-size: 26px; font-weight: 700; font-family: 'JetBrains Mono', monospace; }
+    .metric-val.accent { color: var(--accent); }
+    .metric-sub { font-size: 11px; color: var(--muted); margin-top: 3px; font-family: 'JetBrains Mono', monospace; }
+    .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; flex: 1; min-height: 0; }
+    .panel-head {
+      padding: 12px 16px; border-bottom: 1px solid var(--border);
+      font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .8px;
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    .panel-head span { font-family: 'JetBrains Mono', monospace; color: var(--text); font-size: 13px; text-transform: none; letter-spacing: 0; }
+    .chart-area { padding: 16px; height: calc(100% - 45px); }
+    .table-wrap { overflow-y: auto; height: calc(100% - 45px); }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; font-family: 'JetBrains Mono', monospace; }
+    th { padding: 8px 14px; text-align: left; color: var(--muted); font-weight: 500; font-size: 11px; border-bottom: 1px solid var(--border); position: sticky; top: 0; background: var(--surface); }
+    td { padding: 7px 14px; border-bottom: 1px solid #1a1f2e; }
+    tr:hover td { background: var(--surface2); }
+    .proto-tcp { color: var(--accent); }
+    .proto-udp { color: var(--amber); }
+    .proto-other { color: var(--muted); }
+    .bar-group { margin-bottom: 10px; }
+    .bar-label { display: flex; justify-content: space-between; margin-bottom: 4px; font-size: 12px; font-family: 'JetBrains Mono', monospace; color: var(--text); }
+    .bar-track { height: 8px; background: var(--surface2); border-radius: 4px; overflow: hidden; }
+    .bar-fill { height: 100%; border-radius: 4px; transition: width .5s ease; }
+    .bar-tcp { background: var(--accent); }
+    .bar-udp { background: var(--amber); }
+    .bar-other { background: var(--muted); }
+    .fp-label { font-size: 10px; color: var(--muted); margin-bottom: 5px; text-transform: uppercase; letter-spacing: .6px; }
+    .fp-box { background: var(--surface2); border-radius: 6px; padding: 10px 14px; font-size: 12px; font-family: 'JetBrains Mono', monospace; color: var(--muted); word-break: break-all; }
+    .empty { display: flex; align-items: center; justify-content: center; height: 100%; color: var(--muted); font-size: 13px; flex-direction: column; gap: 8px; }
+    .empty-icon { font-size: 28px; opacity: .3; }
+    ::-webkit-scrollbar { width: 4px; } ::-webkit-scrollbar-track { background: transparent; } ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+  </style>
+</head>
+<body>
+<div class="shell">
+  <div class="topbar">
+    <div class="logo">
+      <div class="logo-dot"></div>
+      NETSCOPE
+    </div>
+    <div class="topbar-right">
+      <div class="status-badge idle" id="status-badge">
+        <div class="status-ind"></div>
+        <span id="status-text">IDLE</span>
+      </div>
+      <button class="btn btn-start" id="btn-start" onclick="startCapture()">▶ Start</button>
+      <button class="btn btn-stop" id="btn-stop" onclick="stopCapture()" disabled>■ Stop</button>
+    </div>
+  </div>
+
+  <div class="main">
+    <div class="left">
+      <div class="metrics">
+        <div class="metric">
+          <div class="metric-label">Total Packets</div>
+          <div class="metric-val accent" id="m-total">0</div>
+          <div class="metric-sub">captured</div>
+        </div>
+        <div class="metric">
+          <div class="metric-label">Avg Size</div>
+          <div class="metric-val" id="m-avg">0</div>
+          <div class="metric-sub">bytes</div>
+        </div>
+        <div class="metric">
+          <div class="metric-label">TCP</div>
+          <div class="metric-val" id="m-tcp">0</div>
+          <div class="metric-sub">packets</div>
+        </div>
+        <div class="metric">
+          <div class="metric-label">UDP</div>
+          <div class="metric-val" id="m-udp">0</div>
+          <div class="metric-sub">packets</div>
+        </div>
+      </div>
+
+      <div class="panel" style="flex: 0 0 140px">
+        <div class="panel-head">Timeline <span id="pps-label">0 pkt/s</span></div>
+        <div class="chart-area">
+          <canvas id="timeline-canvas" style="width:100%;height:100%"></canvas>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">Live Packets <span id="pkt-count">0 shown</span></div>
+        <div class="table-wrap">
+          <div class="empty" id="empty-msg">
+            <div class="empty-icon">◎</div>
+            Start capture to see packets
+          </div>
+          <table id="pkt-table" style="display:none">
+            <thead>
+              <tr><th>#</th><th>Source</th><th>Destination</th><th>Proto</th><th>Size</th></tr>
+            </thead>
+            <tbody id="pkt-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="right">
+      <div class="panel" style="flex: 0 0 auto">
+        <div class="panel-head">Protocol Mix</div>
+        <div style="padding:16px">
+          <div class="bar-group">
+            <div class="bar-label"><span>TCP</span><span id="tcp-pct">0%</span></div>
+            <div class="bar-track"><div class="bar-fill bar-tcp" id="tcp-bar" style="width:0%"></div></div>
+          </div>
+          <div class="bar-group">
+            <div class="bar-label"><span>UDP</span><span id="udp-pct">0%</span></div>
+            <div class="bar-track"><div class="bar-fill bar-udp" id="udp-bar" style="width:0%"></div></div>
+          </div>
+          <div class="bar-group">
+            <div class="bar-label"><span>OTHER</span><span id="other-pct">0%</span></div>
+            <div class="bar-track"><div class="bar-fill bar-other" id="other-bar" style="width:0%"></div></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel" style="flex: 0 0 auto">
+        <div class="panel-head">Session Fingerprint</div>
+        <div style="padding:16px">
+          <div class="fp-label">Fingerprint ID</div>
+          <div class="fp-box" id="fp-box">—</div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">Top Sources</div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>IP Address</th><th>Count</th></tr></thead>
+            <tbody id="top-src-body">
+              <tr><td colspan="2" style="text-align:center;color:var(--muted);padding:20px">No data</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  let polling = null;
+  let prevTotal = 0;
+  let timelineData = new Array(60).fill(0);
+  const $ = id => document.getElementById(id);
+
+  function startCapture() {
+    fetch('/start').then(r => r.json()).then(() => {
+      $('status-badge').className = 'status-badge active';
+      $('status-text').textContent = 'CAPTURING';
+      $('btn-start').disabled = true;
+      $('btn-stop').disabled = false;
+      polling = setInterval(fetchLive, 1500);
+      fetchLive();
+    });
+  }
+
+  function stopCapture() {
+    fetch('/stop');
+    clearInterval(polling);
+    $('status-badge').className = 'status-badge idle';
+    $('status-text').textContent = 'STOPPED';
+    $('btn-start').disabled = false;
+    $('btn-stop').disabled = true;
+  }
+
+  function fetchLive() {
+    fetch('/live').then(r => r.json()).then(updateDash);
+  }
+
+  function updateDash(data) {
+    const s = data.stats;
+    const pkts = data.packets || [];
+
+    $('m-total').textContent = s.total;
+    $('m-avg').textContent = Math.round(s.avg);
+    $('m-tcp').textContent = s.protocols.TCP || 0;
+    $('m-udp').textContent = s.protocols.UDP || 0;
+
+    const total = s.total || 1;
+    const tcp = s.protocols.TCP || 0, udp = s.protocols.UDP || 0, other = s.protocols.OTHER || 0;
+    const tp = Math.round(tcp/total*100), up = Math.round(udp/total*100), op = Math.round(other/total*100);
+    $('tcp-bar').style.width = tp + '%'; $('tcp-pct').textContent = tp + '%';
+    $('udp-bar').style.width = up + '%'; $('udp-pct').textContent = up + '%';
+    $('other-bar').style.width = op + '%'; $('other-pct').textContent = op + '%';
+
+    $('fp-box').textContent = s.fingerprint || '—';
+
+    const pps = s.total - prevTotal;
+    prevTotal = s.total;
+    timelineData.push(pps); timelineData.shift();
+    $('pps-label').textContent = pps + ' pkt/s';
+    drawTimeline();
+
+    if (pkts.length > 0) {
+      $('empty-msg').style.display = 'none';
+      $('pkt-table').style.display = 'table';
+      $('pkt-count').textContent = pkts.length + ' shown';
+      $('pkt-body').innerHTML = pkts.slice().reverse().map((p, i) => `
+        <tr>
+          <td style="color:var(--muted)">${pkts.length - i}</td>
+          <td>${p.src}</td><td>${p.dst}</td>
+          <td class="proto-${p.proto.toLowerCase()}">${p.proto}</td>
+          <td>${p.length}B</td>
+        </tr>`).join('');
+    }
+
+    const srcCount = {};
+    pkts.forEach(p => { srcCount[p.src] = (srcCount[p.src] || 0) + 1; });
+    const sorted = Object.entries(srcCount).sort((a, b) => b[1] - a[1]).slice(0, 10);
+    if (sorted.length) {
+      $('top-src-body').innerHTML = sorted.map(([ip, n]) =>
+        `<tr><td>${ip}</td><td style="color:var(--accent)">${n}</td></tr>`
+      ).join('');
+    }
+  }
+
+  function drawTimeline() {
+    const canvas = $('timeline-canvas');
+    const parent = canvas.parentElement;
+    canvas.width = parent.offsetWidth - 32;
+    canvas.height = parent.offsetHeight - 32;
+    const ctx = canvas.getContext('2d');
+    const w = canvas.width, h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+    const max = Math.max(...timelineData, 1);
+    const step = w / (timelineData.length - 1);
+
+    ctx.beginPath(); ctx.strokeStyle = '#00e5ff22'; ctx.lineWidth = 1;
+    for (let i = 0; i < 4; i++) { const y = Math.round(h * (1 - i/3)); ctx.moveTo(0, y); ctx.lineTo(w, y); }
+    ctx.stroke();
+
+    const grad = ctx.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0, '#00e5ff44'); grad.addColorStop(1, '#00e5ff00');
+
+    ctx.beginPath();
+    timelineData.forEach((v, i) => {
+      const x = i * step, y = h - (v / max) * h * 0.9;
+      i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+    });
+    ctx.strokeStyle = '#00e5ff'; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.lineTo(w, h); ctx.lineTo(0, h); ctx.closePath();
+    ctx.fillStyle = grad; ctx.fill();
+  }
+
+  drawTimeline();
+</script>
+</body>
+</html>
